@@ -36,10 +36,10 @@ export async function POST(req: NextRequest) {
     }
     if (
       !data ||
-      typeof data.name !== "string" ||
+      typeof data.date !== "string" ||
+      typeof data.product !== "string" ||
       typeof data.price !== "number" ||
-      typeof data.vatAmount !== "number" ||
-      typeof data.totalAmount !== "number"
+      typeof data.vat !== "number"
     ) {
       return NextResponse.json(
         { success: false, error: "Invalid receipt data" },
@@ -48,10 +48,10 @@ export async function POST(req: NextRequest) {
     }
 
     const cleanData: ReceiptData = {
-      name: data.name.trim().slice(0, 200) || "Unknown Item",
+      date: data.date.trim().slice(0, 40) || new Date().toLocaleDateString("en-GB"),
+      product: data.product.trim().slice(0, 200) || "Unknown Item",
       price: Math.round(Number(data.price) * 100) / 100,
-      vatAmount: Math.round(Number(data.vatAmount) * 100) / 100,
-      totalAmount: Math.round(Number(data.totalAmount) * 100) / 100,
+      vat: Math.round(Number(data.vat) * 100) / 100,
     };
 
     await updateReceipt(sheetId, tabName.trim(), rowNumber, cleanData);

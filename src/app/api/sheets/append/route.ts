@@ -29,10 +29,10 @@ export async function POST(req: NextRequest) {
     }
     if (
       !data ||
-      typeof data.name !== "string" ||
+      typeof data.date !== "string" ||
+      typeof data.product !== "string" ||
       typeof data.price !== "number" ||
-      typeof data.vatAmount !== "number" ||
-      typeof data.totalAmount !== "number"
+      typeof data.vat !== "number"
     ) {
       return NextResponse.json(
         { success: false, error: "Invalid receipt data" },
@@ -40,17 +40,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Sanitize
     const cleanData: ReceiptData = {
-      name: data.name.trim().slice(0, 200) || "Unknown Item",
+      date: data.date.trim().slice(0, 40) || new Date().toLocaleDateString("en-GB"),
+      product: data.product.trim().slice(0, 200) || "Unknown Item",
       price: Math.round(Number(data.price) * 100) / 100,
-      vatAmount: Math.round(Number(data.vatAmount) * 100) / 100,
-      totalAmount: Math.round(Number(data.totalAmount) * 100) / 100,
+      vat: Math.round(Number(data.vat) * 100) / 100,
     };
 
-    if (isNaN(cleanData.price) || isNaN(cleanData.vatAmount) || isNaN(cleanData.totalAmount)) {
+    if (isNaN(cleanData.price) || isNaN(cleanData.vat)) {
       return NextResponse.json(
-        { success: false, error: "Price, VAT and Total must be valid numbers" },
+        { success: false, error: "Price and VAT must be valid numbers" },
         { status: 400 }
       );
     }
@@ -66,7 +65,6 @@ export async function POST(req: NextRequest) {
     console.error("Append error:", err);
     const message =
       err instanceof Error ? err.message : "Failed to save to Google Sheets";
-    // Common helpful messages
     let userMessage = message;
     if (message.includes("credentials") || message.includes("GOOGLE_")) {
       userMessage =
