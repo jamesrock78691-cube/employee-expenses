@@ -70,10 +70,10 @@ export async function extractFromPdf(file: File): Promise<string> {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not create canvas context");
 
+  // pdfjs RenderParameters expects canvasContext + viewport (not `canvas`)
   await page.render({
     canvasContext: ctx,
     viewport,
-    canvas,
   }).promise;
 
   // Convert canvas to blob then OCR
