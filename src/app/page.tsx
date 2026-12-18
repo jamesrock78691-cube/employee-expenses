@@ -8,22 +8,29 @@ import type { ReceiptData, SavedReceipt, SheetSettings } from "@/lib/types";
 const SETTINGS_KEY = "receipt_to_sheets_settings";
 const HISTORY_KEY = "receipt_to_sheets_history";
 
+function todayFormatted(): string {
+  const d = new Date();
+  const months = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  return `${d.getDate()}-${months[d.getMonth()]}-${d.getFullYear()}`;
+}
+
 const emptyData: ReceiptData = {
-  name: "",
+  date: todayFormatted(),
+  product: "",
   price: 0,
-  vatAmount: 0,
-  totalAmount: 0,
+  vat: 0,
 };
 
 export default function HomePage() {
-  // Settings
   const [settings, setSettings] = useState<SheetSettings | null>(null);
   const [editSettings, setEditSettings] = useState(false);
   const [sheetIdInput, setSheetIdInput] = useState("");
   const [tabNameInput, setTabNameInput] = useState("Sheet1");
   const [settingsMsg, setSettingsMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Upload & OCR
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
@@ -32,17 +39,14 @@ export default function HomePage() {
   const [extracted, setExtracted] = useState<ReceiptData>(emptyData);
   const [editingExisting, setEditingExisting] = useState<SavedReceipt | null>(null);
 
-  // Save
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // History
   const [history, setHistory] = useState<SavedReceipt[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Load settings & history from localStorage
   useEffect(() => {
     try {
       const s = localStorage.getItem(SETTINGS_KEY);
@@ -84,7 +88,7 @@ export default function HomePage() {
     setFile(f);
     setSaveMsg(null);
     setRawText("");
-    setExtracted(emptyData);
+    setExtracted({ ...emptyData, date: todayFormatted() });
     setEditingExisting(null);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (f.type.startsWith("image/")) {
@@ -121,8 +125,8 @@ export default function HomePage() {
       setSaveMsg({ type: "err", text: "Please configure Google Sheet settings first." });
       return;
     }
-    if (!extracted.name.trim()) {
-      setSaveMsg({ type: "err", text: "Name is required." });
+    if (!extracted.product.trim()) {
+      setSaveMsg({ type: "err", text: "Product is required." });
       return;
     }
 
@@ -187,7 +191,7 @@ export default function HomePage() {
 
         setFile(null);
         setPreviewUrl(null);
-        setExtracted(emptyData);
+        setExtracted({ ...emptyData, date: todayFormatted() });
         setRawText("");
         setStatus("");
         if (fileInputRef.current) fileInputRef.current.value = "";
@@ -205,10 +209,10 @@ export default function HomePage() {
   const startEdit = (item: SavedReceipt) => {
     setEditingExisting(item);
     setExtracted({
-      name: item.name,
+      date: item.date,
+      product: item.product,
       price: item.price,
-      vatAmount: item.vatAmount,
-      totalAmount: item.totalAmount,
+      vat: item.vat,
     });
     setFile(null);
     setPreviewUrl(null);
@@ -220,7 +224,7 @@ export default function HomePage() {
 
   const cancelEdit = () => {
     setEditingExisting(null);
-    setExtracted(emptyData);
+    setExtracted({ ...emptyData, date: todayFormatted() });
     setStatus("");
     setSaveMsg(null);
   };
@@ -240,7 +244,7 @@ export default function HomePage() {
       });
       const json = await res.json();
       if (json.success && Array.isArray(json.rows)) {
-        const mapped: SavedReceipt[] = json.rows.map(
+ gen        const mapped: SavedReceipt[] = json.rows.map(
           (r: { rowNumber: number; data: ReceiptData }) => ({
             id: uuidv4(),
             ...r.data,
@@ -261,19 +265,16 @@ export default function HomePage() {
   }, [settings]);
 
   const onFieldChange = (field: keyof ReceiptData, value: string) => {
-    if (field === "name") {
-      setExtracted((p) => ({ ...p, name: value }));
+    if (field === "date" || field === "product") {
+      setExtracted((p) => ({ ...p, [field]: value }));
       return;
     }
     const num = parseFloat(value);
     if (isNaN(num) && value !== "" && value !== "-") return;
-    setExtracted((p) => {
-      const next = { ...p, [field]: isNaN(num) ? 0 : num };
-      if (field === "price" || field === "vatAmount") {
-        next.totalAmount = Math.round((next.price + next.vatAmount) * 100) / 100;
-      }
-      return next;
-    });
+    setExtracted((p) => ({
+      ...p,
+      [field]: isNaN(num) ? 0 : num,
+    }));
   };
 
   return (
@@ -333,7 +334,7 @@ export default function HomePage() {
                   type="text"
                   value={tabNameInput}
                   onChange={(e) => setTabNameInput(e.target.value)}
-                  placeholder="Sheet1"
+                  placeholder="November26"
                   className="w-full px-3 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-sm"
                 />
               </div>
@@ -438,25 +439,36 @@ export default function HomePage() {
             </p>
           )}
 
-          {(extracted.name || extracted.price > 0 || editingExisting) && (
+          {(extracted.product || extracted.price > 0 || editingExisting) && (
             <div className="space-y-3 pt-2 border-t border-slate-100">
               <h3 className="text-sm font-medium text-slate-700">
                 Extracted Data (editable)
               </h3>
-              <div>
-                <label className="block text-xs text-slate-500 mb-1">Name</label>
-                <input
-                  type="text"
-                  value={extracted.name}
-                  onChange={(e) => onFieldChange("name", e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                />
-              </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">
-                    Price (ex-VAT)
-                  </label>
+                  <label className="block text-xs text-slate-500 mb-1">Date</label>
+                  <input
+                    type="text"
+                    value={extracted.date}
+                    onChange={(e) => onFieldChange("date", e.target.value)}
+                    placeholder="1-Nov-2026"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Product</label>
+                  <input
+                    type="text"
+                    value={extracted.product}
+                    onChange={(e) => onFieldChange("product", e.target.value)}
+                    placeholder="e.g. Shell - Fuel"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Price</label>
                   <input
                     type="number"
                     step="0.01"
@@ -466,33 +478,16 @@ export default function HomePage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">
-                    VAT Amount
-                  </label>
+                  <label className="block text-xs text-slate-500 mb-1">VAT</label>
                   <input
                     type="number"
                     step="0.01"
-                    value={extracted.vatAmount || ""}
-                    onChange={(e) => onFieldChange("vatAmount", e.target.value)}
+                    value={extracted.vat || ""}
+                    onChange={(e) => onFieldChange("vat", e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs text-slate-500 mb-1">
-                    Total Amount
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={extracted.totalAmount || ""}
-                    onChange={(e) => onFieldChange("totalAmount", e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none text-sm bg-slate-50"
-                  />
-                </div>
               </div>
-              <p className="text-xs text-slate-400">
-                Total is auto-calculated as Price + VAT. You can override if needed.
-              </p>
 
               <div className="flex gap-2 pt-1">
                 <button
@@ -509,44 +504,40 @@ export default function HomePage() {
                 {editingExisting && (
                   <button
                     onClick={cancelEdit}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 text-sm"
+                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-600 text-sm hover:bg-slate-50"
                   >
                     Cancel
                   </button>
                 )}
               </div>
+
+              {saveMsg && (
+                <p
+                  className={`text-sm ${
+                    saveMsg.type === "ok" ? "text-green-600" : "text-red-600"
+                  }`}
+                >
+                  {saveMsg.text}
+                </p>
+              )}
+
+              {rawText && (
+                <details className="text-xs text-slate-400">
+                  <summary className="cursor-pointer hover:text-slate-600">
+                    Show raw OCR text
+                  </summary>
+                  <pre className="mt-2 p-2 bg-slate-50 rounded-lg whitespace-pre-wrap max-h-40 overflow-auto">
+                    {rawText}
+                  </pre>
+                </details>
+              )}
             </div>
-          )}
-
-          {saveMsg && (
-            <p
-              className={`text-sm rounded-lg px-3 py-2 ${
-                saveMsg.type === "ok"
-                  ? "bg-green-50 text-green-700"
-                  : "bg-red-50 text-red-700"
-              }`}
-            >
-              {saveMsg.text}
-            </p>
-          )}
-
-          {rawText && (
-            <details className="text-xs text-slate-500">
-              <summary className="cursor-pointer hover:text-slate-700">
-                Show raw OCR text
-              </summary>
-              <pre className="mt-2 p-2 bg-slate-50 rounded max-h-40 overflow-auto whitespace-pre-wrap">
-                {rawText}
-              </pre>
-            </details>
           )}
         </section>
 
         <section className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-slate-800 text-lg">
-              Saved Receipts History
-            </h2>
+            <h2 className="font-semibold text-slate-800 text-lg">History</h2>
             {settings && (
               <button
                 onClick={loadFromSheet}
@@ -571,11 +562,11 @@ export default function HomePage() {
                 >
                   <div className="min-w-0 flex-1">
                     <p className="font-medium text-slate-800 truncate">
-                      {item.name}
+                      {item.product}
                     </p>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Price {item.price.toFixed(2)} · VAT {item.vatAmount.toFixed(2)} · Total{" "}
-                      <strong>{item.totalAmount.toFixed(2)}</strong>
+                      {item.date} · Price {item.price.toFixed(2)} · VAT{" "}
+                      {item.vat.toFixed(2)}
                       {" · "}Row {item.rowNumber}
                     </p>
                   </div>
@@ -595,9 +586,7 @@ export default function HomePage() {
           <p>
             One-time setup: enter Sheet ID & tab name → Save Settings → upload receipts.
           </p>
-          <p>
-            Columns in sheet: Name | Price | VAT Amount | Total Amount
-          </p>
+          <p>Columns in sheet: Date | Product | Price | VAT</p>
         </footer>
       </main>
     </div>
