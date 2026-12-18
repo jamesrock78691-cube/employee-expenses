@@ -244,7 +244,7 @@ export default function HomePage() {
       });
       const json = await res.json();
       if (json.success && Array.isArray(json.rows)) {
- gen        const mapped: SavedReceipt[] = json.rows.map(
+        const mapped: SavedReceipt[] = json.rows.map(
           (r: { rowNumber: number; data: ReceiptData }) => ({
             id: uuidv4(),
             ...r.data,
