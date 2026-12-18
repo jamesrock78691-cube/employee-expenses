@@ -26,7 +26,6 @@ function getSheetsClient() {
 }
 
 export function validateSheetId(sheetId: string): boolean {
-  // Google Sheet IDs are typically 44 characters of alphanumeric + - _
   return /^[a-zA-Z0-9-_]{20,}$/.test(sheetId.trim());
 }
 
@@ -37,6 +36,7 @@ export function validateTabName(tabName: string): boolean {
 /**
  * Ensure the sheet has the correct header row.
  * Creates header if the sheet is empty.
+ * Expected columns: Date | Product | Price | VAT
  */
 export async function ensureHeaders(
   spreadsheetId: string,
@@ -53,27 +53,25 @@ export async function ensureHeaders(
 
     const values = res.data.values;
     if (!values || values.length === 0 || !values[0] || values[0].length === 0) {
-      // Write headers
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range,
         valueInputOption: "RAW",
         requestBody: {
-          values: [["Name", "Price", "VAT Amount", "Total Amount"]],
+          values: [["Date", "Product", "Price", "VAT"]],
         },
       });
     }
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes("Unable to parse range") || message.includes("Unable to parse")) {
-      // Sheet/tab may not exist – try to create it
       await createSheetTab(spreadsheetId, sheetName);
       await sheets.spreadsheets.values.update({
         spreadsheetId,
         range: `${sheetName}!A1:D1`,
         valueInputOption: "RAW",
         requestBody: {
-          values: [["Name", "Price", "VAT Amount", "Total Amount"]],
+          values: [["Date", "Product", "Price", "VAT"]],
         },
       });
     } else {
@@ -121,28 +119,26 @@ export async function appendReceipt(
     requestBody: {
       values: [
         [
-          data.name,
+          data.date,
+          data.product,
           data.price,
-          data.vatAmount,
-          data.totalAmount,
+          data.vat,
         ],
       ],
     },
   });
 
-  // Parse updated range like "Sheet1!A5:D5" to get row number
   const updatedRange = response.data.updates?.updatedRange || "";
   const match = updatedRange.match(/![A-Z]+(\d+)/);
   if (match) {
     return parseInt(match[1], 10);
   }
 
-  // Fallback: get the last row
   const getRes = await sheets.spreadsheets.values.get({
     spreadsheetId,
     range: `${sheetName}!A:A`,
   });
-  return (getRes.data.values?.length || 1);
+  return getRes.data.values?.length || 1;
 }
 
 /**
@@ -168,10 +164,10 @@ export async function updateReceipt(
     requestBody: {
       values: [
         [
-          data.name,
+          data.date,
+          data.product,
           data.price,
-          data.vatAmount,
-          data.totalAmount,
+          data.vat,
         ],
       ],
     },
@@ -197,21 +193,22 @@ export async function getRecentReceipts(
   const values = res.data.values || [];
   if (values.length <= 1) return [];
 
-  // Skip header, take last `limit` rows
   const dataRows = values.slice(1);
   const startIdx = Math.max(0, dataRows.length - limit);
   const recent = dataRows.slice(startIdx);
 
-  return recent.map((row, i) => {
-    const rowNumber = startIdx + i + 2; // +1 for header, +1 for 1-based
-    return {
-      rowNumber,
-      data: {
-        name: String(row[0] ?? ""),
-        price: parseFloat(String(row[1] ?? "0")) || 0,
-        vatAmount: parseFloat(String(row[2] ?? "0")) || 0,
-        totalAmount: parseFloat(String(row[3] ?? "0")) || 0,
-      },
-    };
-  }).reverse(); // newest first
+  return recent
+    .map((row, i) => {
+      const rowNumber = startIdx + i + 2;
+      return {
+        rowNumber,
+        data: {
+          date: String(row[0] ?? ""),
+          product: String(row[1] ?? ""),
+          price: parseFloat(String(row[2] ?? "0").replace(/[£$€,]/g, "")) || 0,
+          vat: parseFloat(String(row[3] ?? "0").replace(/[£$€,]/g, "")) || 0,
+        },
+      };
+    })
+    .reverse();
 }

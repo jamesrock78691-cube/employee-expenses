@@ -1,8 +1,16 @@
 import type { ReceiptData } from "./types";
 
+function todayFormatted(): string {
+  const d = new Date();
+  const months = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  return `${d.getDate()}-${months[d.getMonth()]}-${d.getFullYear()}`;
+}
+
 /**
- * Parse OCR / PDF text to extract Name, Price (ex-VAT), VAT Amount, Total.
- * Uses label heuristics and arithmetic validation.
+ * Parse OCR / PDF text to extract Date, Product, Price (ex-VAT), VAT.
  */
 export function parseReceiptText(text: string): ReceiptData {
   const normalized = text
@@ -16,7 +24,6 @@ export function parseReceiptText(text: string): ReceiptData {
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  // Collect all money-like numbers with context
   const moneyRegex =
     /(?:^|[\s:])(?:Rs\.?|PKR|USD|EUR|GBP|\$|€|£)?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(?:Rs\.?|PKR)?/gi;
 
@@ -40,7 +47,6 @@ export function parseReceiptText(text: string): ReceiptData {
     }
   });
 
-  // Label-based extraction
   const lowerLines = lines.map((l) => l.toLowerCase());
 
   function findByLabels(
@@ -52,13 +58,10 @@ export function parseReceiptText(text: string): ReceiptData {
       const hasLabel = labels.some((lb) => line.includes(lb));
       const hasExclude = excludeLabels.some((ex) => line.includes(ex));
       if (hasLabel && !hasExclude) {
-        // Prefer number on same line
         const sameLineHits = moneyHits.filter((h) => h.lineIndex === i);
         if (sameLineHits.length > 0) {
-          // Take the rightmost / last number on the line (often the amount)
           return sameLineHits[sameLineHits.length - 1].value;
         }
-        // Look at next 1-2 lines
         for (let j = 1; j <= 2; j++) {
           const nextHits = moneyHits.filter((h) => h.lineIndex === i + j);
           if (nextHits.length > 0) {
@@ -69,6 +72,26 @@ export function parseReceiptText(text: string): ReceiptData {
     }
     return null;
   }
+
+  // Date extraction
+  let date = "";
+  const datePatterns = [
+    /\b(\d{1,2}[-/\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[-/\s]\d{2,4})\b/i,
+    /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{2,4})\b/i,
+    /\b(\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\b/,
+    /\b(\d{4}[-/]\d{1,2}[-/]\d{1,2})\b/,
+  ];
+  for (const line of lines) {
+    for (const re of datePatterns) {
+      const m = line.match(re);
+      if (m) {
+        date = m[1].trim();
+        break;
+      }
+    }
+    if (date) break;
+  }
+  if (!date) date = todayFormatted();
 
   // VAT / Tax amount
   const vat =
@@ -88,7 +111,7 @@ export function parseReceiptText(text: string): ReceiptData {
       ["total", "incl", "including", "subtotal", "sub total"]
     ) ?? 0;
 
-  // Total
+  // Total (used only to infer price if needed)
   let total =
     findByLabels(
       [
@@ -123,8 +146,8 @@ export function parseReceiptText(text: string): ReceiptData {
       ["total", "grand"]
     ) ?? null;
 
-  // Item / product name – take a meaningful line that is not pure number / label
-  let name = "";
+  // Product name
+  let product = "";
   const skipNameWords = [
     "receipt",
     "invoice",
@@ -159,47 +182,39 @@ export function parseReceiptText(text: string): ReceiptData {
       line.length <= 80 &&
       /[a-zA-Z]/.test(line)
     ) {
-      // Prefer lines that look like product names (have letters + maybe numbers)
-      name = line;
+      product = line;
       break;
     }
   }
 
-  // Fallback name: first non-empty meaningful line or "Unknown Item"
-  if (!name) {
+  if (!product) {
     const candidate = lines.find(
       (l) =>
         l.length > 2 &&
         /[a-zA-Z]/.test(l) &&
         !/^[\d\s.,]+$/.test(l)
     );
-    name = candidate || "Unknown Item";
+    product = candidate || "Unknown Item";
   }
 
-  // Arithmetic validation & inference
-  // Prefer cases where price + vat ≈ total
   const allValues = [...new Set(moneyHits.map((h) => h.value))].sort(
     (a, b) => a - b
   );
 
   if (total === null && allValues.length > 0) {
-    // Often the largest is total
     total = Math.max(...allValues);
   }
 
   if (price === null && total !== null && vat > 0) {
-    // Infer price = total - vat
     const inferred = Math.round((total - vat) * 100) / 100;
     if (inferred > 0) price = inferred;
   }
 
   if (price === null && total !== null && vat === 0) {
-    // No VAT found – treat total as price, vat 0
     price = total;
   }
 
   if (price === null && allValues.length >= 1) {
-    // Fallback: second largest or first
     price =
       allValues.length >= 2
         ? allValues[allValues.length - 2]
@@ -207,26 +222,14 @@ export function parseReceiptText(text: string): ReceiptData {
   }
 
   if (price === null) price = 0;
-  if (total === null) total = Math.round((price + vat) * 100) / 100;
 
-  // Final consistency: if price + vat is close to total, keep; else recalculate total
-  const computed = Math.round((price + vat) * 100) / 100;
-  const diff = Math.abs(computed - total);
-  if (diff > 0.05 && diff / Math.max(total, 1) > 0.02) {
-    // Significant difference – trust price + vat more, or keep labeled total if labels were strong
-    // Prefer labeled total if present, else recompute
-    total = computed;
-  }
-
-  // Round to 2 decimals
   price = Math.round(price * 100) / 100;
   const vatAmount = Math.round(vat * 100) / 100;
-  const totalAmount = Math.round(total * 100) / 100;
 
   return {
-    name: name.slice(0, 200),
+    date,
+    product: product.slice(0, 200),
     price,
-    vatAmount,
-    totalAmount,
+    vat: vatAmount,
   };
 }

@@ -1,8 +1,8 @@
 export interface ReceiptData {
-  name: string;
+  date: string;
+  product: string;
   price: number;
-  vatAmount: number;
-  totalAmount: number;
+  vat: number;
 }
 
 export interface SheetSettings {
