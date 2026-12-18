@@ -122,11 +122,11 @@ export async function processReceiptFile(file: File): Promise<ExtractResult> {
     const data = parseReceiptText(text);
 
     // Basic sanity
-    if (data.price === 0 && data.totalAmount === 0) {
+    if (data.price === 0 && data.vat === 0) {
       return {
         success: false,
         error:
-          "Could not identify price or total. Please enter the values manually.",
+          "Could not identify price or VAT. Please enter the values manually.",
         rawText: text,
         data,
       };
